@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "491541778564",
+    "project_id": "bitelog-3682f",
+    "storage_bucket": "bitelog-3682f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:491541778564:android:2cd792733a08b0da45f2d1",
+        "android_client_info": {
+          "package_name": "com.ganeshgardi.bitelog"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAO4XdLsUuCIBIAH3uLsNDkk9SuE0St7E4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

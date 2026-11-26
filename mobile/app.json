@@ -19,7 +19,8 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.ganeshgardi.bitelog"
+      "package": "com.ganeshgardi.bitelog",
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "output": "static",

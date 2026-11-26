@@ -18,10 +18,10 @@ select cron.schedule(
     '*/5 * * * *',
     $$
     select net.http_post(
-        url := 'https://https://lmazyzhpbquromjhxdqb.supabase.co/functions/v1/send-notifications',
+        url := '<Project-Ref>',
         headers := jsonb_build_object(
             'Content-Type', 'application/json',
-            'x-cron-secret', 'wxjSYlTlb6hM2cJYAiyAJc1YcePGL3xmEKlZj973sQo='
+            'x-cron-secret', 'x-cron-secret'
         ),
         body := '{}'::jsonb,
         timeout_milliseconds := 20000
