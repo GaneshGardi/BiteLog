@@ -1,7 +1,7 @@
-
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -36,6 +36,29 @@ const C = {
   border: "#303030",
 };
 
+function useKeyboardHeight() {
+  const [height, setHeight] = useState(0);
+
+  useEffect(() => {
+    const showEvent =
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent =
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+
+    const show = Keyboard.addListener(showEvent, (event) => {
+      setHeight(event.endCoordinates.height);
+    });
+    const hide = Keyboard.addListener(hideEvent, () => setHeight(0));
+
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
+  return height;
+}
+
 export default function AppModal({
   visible,
   onClose,
@@ -49,11 +72,10 @@ export default function AppModal({
   loading = false,
 }: AppModalProps) {
   const isBottomSheet = presentation === "bottom";
+  const keyboardHeight = useKeyboardHeight();
 
   const handleClose = () => {
-    if (!loading) {
-      onClose();
-    }
+    if (!loading) onClose();
   };
 
   return (
@@ -64,38 +86,31 @@ export default function AppModal({
       statusBarTranslucent
       onRequestClose={handleClose}
     >
-      <SafeAreaView
-        style={styles.safeArea}
-        edges={["top", "bottom"]}
-      >
+      <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
         <View
           style={[
             styles.overlay,
-            isBottomSheet
-              ? styles.bottomOverlay
-              : styles.centerOverlay,
+            isBottomSheet ? styles.bottomOverlay : styles.centerOverlay,
           ]}
         >
-          {/* Backdrop */}
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={
-              closeOnBackdropPress && !loading
-                ? onClose
-                : undefined
+              closeOnBackdropPress && !loading ? onClose : undefined
             }
             accessible={false}
           />
 
-          {/* Keyboard-aware modal container */}
           <KeyboardAvoidingView
             style={[
               styles.keyboardContainer,
               isBottomSheet
                 ? styles.bottomKeyboardContainer
                 : styles.centerKeyboardContainer,
+              isBottomSheet &&
+                keyboardHeight > 0 && { marginBottom: keyboardHeight },
             ]}
-            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            behavior={Platform.OS === "ios" ? "padding" : undefined}
             keyboardVerticalOffset={0}
           >
             <View
@@ -104,15 +119,11 @@ export default function AppModal({
                 isBottomSheet && styles.bottomModalContainer,
               ]}
             >
-              {/* Header */}
               <View style={styles.header}>
                 <View style={styles.headerText}>
                   <Text style={styles.title}>{title}</Text>
-
                   {subtitle ? (
-                    <Text style={styles.subtitle}>
-                      {subtitle}
-                    </Text>
+                    <Text style={styles.subtitle}>{subtitle}</Text>
                   ) : null}
                 </View>
 
@@ -125,16 +136,11 @@ export default function AppModal({
                     accessibilityRole="button"
                     accessibilityLabel="Close modal"
                   >
-                    <Ionicons
-                      name="close"
-                      size={20}
-                      color={C.text}
-                    />
+                    <Ionicons name="close" size={20} color={C.text} />
                   </Pressable>
                 )}
               </View>
 
-              {/* Scrollable content */}
               <ScrollView
                 style={styles.content}
                 contentContainerStyle={styles.contentContainer}
@@ -148,12 +154,7 @@ export default function AppModal({
                 {children}
               </ScrollView>
 
-              {/* Optional footer */}
-              {footer ? (
-                <View style={styles.footer}>
-                  {footer}
-                </View>
-              ) : null}
+              {footer ? <View style={styles.footer}>{footer}</View> : null}
             </View>
           </KeyboardAvoidingView>
         </View>
@@ -167,35 +168,28 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "transparent",
   },
-
   overlay: {
     flex: 1,
     backgroundColor: "rgba(0, 0, 0, 0.72)",
   },
-
   centerOverlay: {
     justifyContent: "center",
     paddingHorizontal: 20,
   },
-
   bottomOverlay: {
     justifyContent: "flex-end",
   },
-
   keyboardContainer: {
     width: "100%",
   },
-
   centerKeyboardContainer: {
     maxHeight: "90%",
     justifyContent: "center",
   },
-
   bottomKeyboardContainer: {
     maxHeight: "92%",
     justifyContent: "flex-end",
   },
-
   modalContainer: {
     backgroundColor: C.card,
     borderRadius: 24,
@@ -204,12 +198,10 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     maxHeight: "100%",
   },
-
   bottomModalContainer: {
     borderBottomLeftRadius: 0,
     borderBottomRightRadius: 0,
   },
-
   header: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -218,25 +210,21 @@ const styles = StyleSheet.create({
     paddingTop: 22,
     paddingBottom: 16,
   },
-
   headerText: {
     flex: 1,
     paddingRight: 12,
   },
-
   title: {
     color: C.text,
     fontSize: 20,
     fontWeight: "800",
   },
-
   subtitle: {
     color: C.secondary,
     fontSize: 13,
     lineHeight: 19,
     marginTop: 6,
   },
-
   closeButton: {
     width: 36,
     height: 36,
@@ -245,16 +233,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-
   content: {
     flexShrink: 1,
   },
-
   contentContainer: {
     paddingHorizontal: 22,
     paddingBottom: 20,
   },
-
   footer: {
     paddingHorizontal: 22,
     paddingTop: 14,

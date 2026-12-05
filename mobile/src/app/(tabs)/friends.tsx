@@ -34,6 +34,44 @@ type Invitation = {
   invitation_created_at: string;
 };
 
+type RemovedGroup = {
+  group_id: string;
+  group_name: string;
+  reason: "removed" | "left" | "group_deleted";
+  removed_at: string;
+};
+
+// One row in "Your groups": either a group you belong to, or the empty
+// skeleton of a group you were removed from / left / that was deleted.
+type GroupRow =
+  | {
+      kind: "active";
+      id: string;
+      name: string;
+      created_at: string;
+    }
+  | {
+      kind: "removed";
+      id: string;
+      name: string;
+      reason: RemovedGroup["reason"];
+      removed_at: string;
+    };
+
+const REMOVED_BADGE: Record<RemovedGroup["reason"], string> = {
+  removed: "Removed",
+  left: "Left",
+  group_deleted: "Deleted",
+};
+
+function removedLabel(reason: RemovedGroup["reason"], removedAt: string) {
+  const date = new Date(removedAt).toLocaleDateString();
+
+  if (reason === "left") return `You left on ${date}`;
+  if (reason === "group_deleted") return `Group deleted on ${date}`;
+  return `Removed on ${date}`;
+}
+
 const C = {
   background: "#101010",
   card: "#1A1A1A",
@@ -49,6 +87,7 @@ const C = {
 export default function FriendsScreen() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [removedGroups, setRemovedGroups] = useState<RemovedGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [respondingTo, setRespondingTo] = useState<string | null>(null);
@@ -114,6 +153,25 @@ export default function FriendsScreen() {
             : { data: [], error: null };
 
         if (groupsResult.error) throw groupsResult.error;
+
+        // Groups the user was removed from, left, or that were deleted.
+        // This is optional extra data: a failure here must never break
+        // the rest of the screen.
+        try {
+          const removedResult = await supabase
+            .from("group_removals")
+            .select("group_id, group_name, reason, removed_at")
+            .eq("user_id", user.id)
+            .order("removed_at", { ascending: false });
+
+          setRemovedGroups(
+            removedResult.error
+              ? []
+              : ((removedResult.data ?? []) as RemovedGroup[]),
+          );
+        } catch {
+          setRemovedGroups([]);
+        }
 
         setGroups(groupsResult.data ?? []);
         setInvitations(invitationResult.data ?? []);
@@ -326,34 +384,83 @@ export default function FriendsScreen() {
     );
   };
 
-  const renderGroup = ({ item }: { item: Group }) => (
-    <Pressable
-      style={({ pressed }) => [styles.groupCard, pressed && styles.cardPressed]}
-      onPress={() =>
-        router.push({
-          pathname: "/group/[id]",
-          params: { id: item.id },
-        })
-      }
-      accessibilityRole="button"
-      accessibilityLabel={`Open group ${item.name}`}
-    >
-      <View style={styles.groupIcon}>
-        <Text style={styles.groupIconText}>
-          {item.name.charAt(0).toUpperCase()}
-        </Text>
-      </View>
+  const groupRows: GroupRow[] = [
+    ...groups.map(
+      (group): GroupRow => ({
+        kind: "active",
+        id: group.id,
+        name: group.name,
+        created_at: group.created_at,
+      }),
+    ),
+    ...removedGroups.map(
+      (removed): GroupRow => ({
+        kind: "removed",
+        id: removed.group_id,
+        name: removed.group_name,
+        reason: removed.reason,
+        removed_at: removed.removed_at,
+      }),
+    ),
+  ];
 
-      <View style={styles.flex}>
-        <Text style={styles.groupName}>{item.name}</Text>
-        <Text style={styles.groupDate}>
-          Created {new Date(item.created_at).toLocaleDateString()}
-        </Text>
-      </View>
+  const renderGroup = ({ item }: { item: GroupRow }) => {
+    const isRemoved = item.kind === "removed";
 
-      <Text style={styles.groupArrow}>›</Text>
-    </Pressable>
-  );
+    return (
+      <Pressable
+        style={({ pressed }) => [
+          styles.groupCard,
+          isRemoved && styles.groupCardRemoved,
+          pressed && styles.cardPressed,
+        ]}
+        onPress={() =>
+          router.push({
+            pathname: "/group/[id]",
+            params: { id: item.id },
+          })
+        }
+        accessibilityRole="button"
+        accessibilityLabel={
+          isRemoved ? `Open removed group ${item.name}` : `Open group ${item.name}`
+        }
+      >
+        <View style={[styles.groupIcon, isRemoved && styles.groupIconRemoved]}>
+          <Text
+            style={[
+              styles.groupIconText,
+              isRemoved && styles.groupIconTextRemoved,
+            ]}
+          >
+            {item.name.charAt(0).toUpperCase()}
+          </Text>
+        </View>
+
+        <View style={styles.flex}>
+          <Text
+            style={[styles.groupName, isRemoved && styles.groupNameRemoved]}
+          >
+            {item.name}
+          </Text>
+          <Text style={styles.groupDate}>
+            {item.kind === "removed"
+              ? removedLabel(item.reason, item.removed_at)
+              : `Created ${new Date(item.created_at).toLocaleDateString()}`}
+          </Text>
+        </View>
+
+        {item.kind === "removed" && (
+          <View style={styles.removedBadge}>
+            <Text style={styles.removedBadgeText}>
+              {REMOVED_BADGE[item.reason]}
+            </Text>
+          </View>
+        )}
+
+        <Text style={styles.groupArrow}>›</Text>
+      </Pressable>
+    );
+  };
 
   return (
     <View style={styles.container}>
@@ -383,7 +490,7 @@ export default function FriendsScreen() {
         </View>
       ) : (
         <FlatList
-          data={groups}
+          data={groupRows}
           keyExtractor={(item) => item.id}
           renderItem={renderGroup}
           contentContainerStyle={styles.screenList}
@@ -429,7 +536,7 @@ export default function FriendsScreen() {
               <View style={[styles.sectionHeader, styles.groupsHeader]}>
                 <Text style={styles.sectionTitle}>Your groups</Text>
                 <View style={styles.countBadge}>
-                  <Text style={styles.countText}>{groups.length}</Text>
+                  <Text style={styles.countText}>{groupRows.length}</Text>
                 </View>
               </View>
             </View>
@@ -746,6 +853,34 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: C.secondary,
     marginTop: 5,
+  },
+  groupCardRemoved: {
+    opacity: 0.75,
+    borderStyle: "dashed",
+  },
+  groupIconRemoved: {
+    backgroundColor: "#202020",
+    borderColor: "#333333",
+  },
+  groupIconTextRemoved: {
+    color: "#777777",
+  },
+  groupNameRemoved: {
+    color: "#A0A0A0",
+  },
+  removedBadge: {
+    backgroundColor: "#2A1D1D",
+    borderWidth: 1,
+    borderColor: "#573232",
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    marginLeft: 8,
+  },
+  removedBadgeText: {
+    color: C.danger,
+    fontSize: 10,
+    fontWeight: "800",
   },
   groupArrow: {
     fontSize: 26,

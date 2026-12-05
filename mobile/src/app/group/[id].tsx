@@ -20,10 +20,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import AppModal from "../../components/AppModal";
 import GroupLeaderboard from "../../components/GroupLeaderboard";
+import RemovedGroupView, {
+  type RemovedGroupReason,
+} from "../../components/RemovedGroupView";
 import { useAppDialog } from "../../contexts/AppDialogContext";
 import { supabase } from "../../lib/supabase";
 import { usePostHog } from "posthog-react-native";
 import { Sentry } from "../../lib/sentry";
+import { getCurrentUser } from "../../lib/auth";
 
 type GroupInfo = {
   id: string;
@@ -58,6 +62,28 @@ type DailyProgress = {
   daily_calorie_goal: number | string | null;
 };
 
+type GroupRemoval = {
+  group_id: string;
+  group_name: string;
+  reason: RemovedGroupReason;
+  removed_at: string;
+};
+
+function errorMessage(error: unknown, fallback = "Please try again.") {
+  if (error instanceof Error && error.message) return error.message;
+
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof (error as { message: unknown }).message === "string"
+  ) {
+    return (error as { message: string }).message;
+  }
+
+  return fallback;
+}
+
 export default function GroupDetailsScreen() {
   const { id } = useLocalSearchParams<{ id: string | string[] }>();
   const router = useRouter();
@@ -87,6 +113,11 @@ export default function GroupDetailsScreen() {
   const [sending, setSending] = useState(false);
   const [searchError, setSearchError] = useState("");
 
+  // Group management (owner tools, leaving, and the "removed" skeleton).
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [removal, setRemoval] = useState<GroupRemoval | null>(null);
+  const [managing, setManaging] = useState(false);
+
   const loadGroup = useCallback(async () => {
     if (!groupId) {
       setLoading(false);
@@ -96,6 +127,35 @@ export default function GroupDetailsScreen() {
 
     // Ask the leaderboard tab to reload along with the rest of the screen.
     setLeaderboardRefreshKey((key) => key + 1);
+
+    const sessionUser = await getCurrentUser();
+    setCurrentUserId(sessionUser?.id ?? null);
+
+    // Was this user removed from (or did they leave) this group, or was it
+    // deleted? Then show the empty "removed" skeleton instead of the group.
+    // If this check fails for any reason, fall through to the normal flow.
+    try {
+      const { data: removalData, error: removalError } = await supabase
+        .from("group_removals")
+        .select("group_id, group_name, reason, removed_at")
+        .eq("group_id", groupId)
+        .maybeSingle();
+
+      if (!removalError && removalData) {
+        setRemoval(removalData as GroupRemoval);
+        setGroup(null);
+        setMembers([]);
+        setDailyProgress([]);
+        setProgressError("");
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+    } catch {
+      // Ignore and continue with the normal group loading below.
+    }
+
+    setRemoval(null);
 
     try {
       const { data: groupData, error: groupError } = await supabase
@@ -363,11 +423,251 @@ export default function GroupDetailsScreen() {
     });
   };
 
+  /* ------------------------------------------------------------------ */
+  /* Group management                                                    */
+  /* ------------------------------------------------------------------ */
+
+  const isOwner =
+    !!group && !!currentUserId && group.created_by === currentUserId;
+
+  const removeMember = async (memberId: string, memberName: string) => {
+    if (!groupId || managing) return;
+
+    setManaging(true);
+
+    try {
+      const { error } = await supabase.rpc("remove_group_member", {
+        p_group_id: groupId,
+        p_user_id: memberId,
+      });
+
+      if (error) throw error;
+
+      Sentry.logger.info("Group member removed", {
+        operation: "remove_group_member",
+      });
+      posthog.capture("group_member_removed");
+
+      await loadGroup();
+
+      showDialog(
+        "Member removed",
+        `${memberName} has been removed from the group.`,
+        [{ text: "Done" }],
+        { type: "success" },
+      );
+    } catch (error) {
+      Sentry.logger.error("Removing group member failed", {
+        operation: "remove_group_member",
+      });
+      Sentry.captureException(error);
+      posthog.capture("group_member_remove_failed");
+
+      showDialog(
+        "Could not remove member",
+        errorMessage(error),
+        [{ text: "OK" }],
+        { type: "error" },
+      );
+    } finally {
+      setManaging(false);
+    }
+  };
+
+  const confirmRemoveMember = (memberId: string, memberName: string) => {
+    if (managing) return;
+
+    showDialog(
+      `Remove ${memberName}?`,
+      "They will lose access to this group's leaderboard and activity. You can invite them again later.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: () => void removeMember(memberId, memberName),
+        },
+      ],
+      { type: "confirmation" },
+    );
+  };
+
+  const deleteGroup = async () => {
+    if (!groupId || managing) return;
+
+    const name = group?.name ?? "The group";
+
+    setManaging(true);
+
+    try {
+      const { error } = await supabase.rpc("delete_group", {
+        p_group_id: groupId,
+      });
+
+      if (error) throw error;
+
+      Sentry.logger.info("Group deleted", {
+        operation: "delete_group",
+      });
+      posthog.capture("group_deleted");
+
+      showDialog(
+        "Group deleted",
+        `${name} has been deleted.`,
+        [{ text: "Done", onPress: () => router.back() }],
+        { type: "success", cancelable: false },
+      );
+    } catch (error) {
+      Sentry.logger.error("Deleting group failed", {
+        operation: "delete_group",
+      });
+      Sentry.captureException(error);
+      posthog.capture("group_delete_failed");
+
+      showDialog(
+        "Could not delete group",
+        errorMessage(error),
+        [{ text: "OK" }],
+        { type: "error" },
+      );
+    } finally {
+      setManaging(false);
+    }
+  };
+
+  const confirmDeleteGroup = () => {
+    if (managing) return;
+
+    showDialog(
+      "Delete this group?",
+      "This permanently deletes the group for everyone. Members will see that it was deleted. This can't be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete group",
+          style: "destructive",
+          onPress: () => void deleteGroup(),
+        },
+      ],
+      { type: "warning" },
+    );
+  };
+
+  const leaveGroup = async () => {
+    if (!groupId || managing) return;
+
+    setManaging(true);
+
+    try {
+      const { error } = await supabase.rpc("leave_group", {
+        p_group_id: groupId,
+      });
+
+      if (error) throw error;
+
+      Sentry.logger.info("Group left", {
+        operation: "leave_group",
+      });
+      posthog.capture("group_left");
+
+      showDialog(
+        "You left the group",
+        "It will stay in your list until you delete it.",
+        [{ text: "Done", onPress: () => router.back() }],
+        { type: "success", cancelable: false },
+      );
+    } catch (error) {
+      Sentry.logger.error("Leaving group failed", {
+        operation: "leave_group",
+      });
+      Sentry.captureException(error);
+      posthog.capture("group_leave_failed");
+
+      showDialog(
+        "Could not leave group",
+        errorMessage(error),
+        [{ text: "OK" }],
+        { type: "error" },
+      );
+    } finally {
+      setManaging(false);
+    }
+  };
+
+  const confirmLeaveGroup = () => {
+    if (managing) return;
+
+    showDialog(
+      "Leave this group?",
+      "You'll stop appearing on its leaderboard. You can ask the owner to invite you back.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Leave group",
+          style: "destructive",
+          onPress: () => void leaveGroup(),
+        },
+      ],
+      { type: "confirmation" },
+    );
+  };
+
+  // Removes the empty "removed" skeleton from this user's list.
+  const dismissRemovedGroup = async () => {
+    if (!groupId || managing) return;
+
+    setManaging(true);
+
+    try {
+      const { error } = await supabase.rpc("dismiss_removed_group", {
+        p_group_id: groupId,
+      });
+
+      if (error) throw error;
+
+      posthog.capture("removed_group_dismissed");
+      router.back();
+    } catch (error) {
+      Sentry.logger.error("Dismissing removed group failed", {
+        operation: "dismiss_removed_group",
+      });
+      Sentry.captureException(error);
+      posthog.capture("removed_group_dismiss_failed");
+
+      showDialog(
+        "Could not delete group",
+        errorMessage(error),
+        [{ text: "OK" }],
+        { type: "error" },
+      );
+    } finally {
+      setManaging(false);
+    }
+  };
+
+  const confirmDeleteRemovedGroup = () => {
+    if (managing) return;
+
+    showDialog(
+      "Delete this group?",
+      "It will be removed from your list.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => void dismissRemovedGroup(),
+        },
+      ],
+      { type: "confirmation" },
+    );
+  };
+
   return (
     <SafeAreaView style={styles.container} edges={["bottom"]}>
       <Stack.Screen
         options={{
-          title: group?.name ?? "Group details",
+          title: group?.name ?? removal?.group_name ?? "Group details",
           headerStyle: { backgroundColor: "#101010" },
           headerTintColor: "#FFFFFF",
           headerTitleStyle: { fontWeight: "700" },
@@ -381,6 +681,15 @@ export default function GroupDetailsScreen() {
           <ActivityIndicator size="large" color="#B6F36B" />
           <Text style={styles.muted}>Loading group...</Text>
         </View>
+      ) : removal ? (
+        <RemovedGroupView
+          groupName={removal.group_name}
+          reason={removal.reason}
+          removedAt={removal.removed_at}
+          deleting={managing}
+          onDelete={confirmDeleteRemovedGroup}
+          onBack={() => router.back()}
+        />
       ) : !group ? (
         <View style={styles.center}>
           <View style={styles.emptyIcon}>
@@ -551,6 +860,8 @@ export default function GroupDetailsScreen() {
                 100,
               )}%` as `${number}%`;
 
+              const canRemove = isOwner && member.user_id !== currentUserId;
+
               return (
                 <Pressable
                   key={member.user_id}
@@ -652,13 +963,46 @@ export default function GroupDetailsScreen() {
                     )}
                   </View>
 
-                  <View style={styles.historyHintRow}>
-                    <Text style={styles.historyHint}>View weekly history</Text>
-                    <Ionicons
-                      name="chevron-forward"
-                      size={16}
-                      color="#B6F36B"
-                    />
+                  <View
+                    style={[
+                      styles.historyHintRow,
+                      canRemove && styles.historyHintRowSplit,
+                    ]}
+                  >
+                    {canRemove && (
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.removeMemberButton,
+                          pressed && styles.memberCardPressed,
+                          managing && styles.disabledButton,
+                        ]}
+                        onPress={() =>
+                          confirmRemoveMember(member.user_id, displayName)
+                        }
+                        disabled={managing}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${displayName} from the group`}
+                      >
+                        <Ionicons
+                          name="person-remove-outline"
+                          size={14}
+                          color="#FF7777"
+                        />
+                        <Text style={styles.removeMemberText}>Remove</Text>
+                      </Pressable>
+                    )}
+
+                    <View style={styles.historyHintLink}>
+                      <Text style={styles.historyHint}>
+                        View weekly history
+                      </Text>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={16}
+                        color="#B6F36B"
+                      />
+                    </View>
                   </View>
                 </Pressable>
               );
@@ -678,6 +1022,51 @@ export default function GroupDetailsScreen() {
             <Ionicons name="person-add-outline" size={19} color="#101010" />
             <Text style={styles.inviteButtonText}>Invite friends</Text>
           </Pressable>
+
+          {/* Owner: delete the group. Members: leave the group. */}
+          {isOwner ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.dangerButton,
+                pressed && styles.inviteButtonPressed,
+                managing && styles.disabledButton,
+              ]}
+              onPress={confirmDeleteGroup}
+              disabled={managing}
+              accessibilityRole="button"
+              accessibilityLabel="Delete this group"
+            >
+              {managing ? (
+                <ActivityIndicator color="#FF7777" />
+              ) : (
+                <>
+                  <Ionicons name="trash-outline" size={18} color="#FF7777" />
+                  <Text style={styles.dangerButtonText}>Delete group</Text>
+                </>
+              )}
+            </Pressable>
+          ) : (
+            <Pressable
+              style={({ pressed }) => [
+                styles.dangerButton,
+                pressed && styles.inviteButtonPressed,
+                managing && styles.disabledButton,
+              ]}
+              onPress={confirmLeaveGroup}
+              disabled={managing}
+              accessibilityRole="button"
+              accessibilityLabel="Leave this group"
+            >
+              {managing ? (
+                <ActivityIndicator color="#FF7777" />
+              ) : (
+                <>
+                  <Ionicons name="exit-outline" size={18} color="#FF7777" />
+                  <Text style={styles.dangerButtonText}>Leave group</Text>
+                </>
+              )}
+            </Pressable>
+          )}
 
           <View style={styles.privacyNote}>
             <Ionicons name="lock-closed-outline" size={15} color="#777777" />
@@ -1161,6 +1550,48 @@ const styles = StyleSheet.create({
     color: "#B6F36B",
     fontSize: 12,
     fontWeight: "700",
+  },
+  historyHintRowSplit: {
+    justifyContent: "space-between",
+  },
+  historyHintLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  removeMemberButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#2A1D1D",
+    borderWidth: 1,
+    borderColor: "#573232",
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  removeMemberText: {
+    color: "#FF7777",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  dangerButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 9,
+    minHeight: 50,
+    backgroundColor: "#2A1D1D",
+    borderWidth: 1,
+    borderColor: "#573232",
+    padding: 15,
+    borderRadius: 14,
+    marginTop: 12,
+  },
+  dangerButtonText: {
+    color: "#FF7777",
+    fontSize: 14,
+    fontWeight: "800",
   },
   inviteButton: {
     flexDirection: "row",
