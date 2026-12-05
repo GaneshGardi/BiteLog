@@ -1,5 +1,5 @@
-import { createClient } from 'npm:@supabase/supabase-js@2';
-import { buildMessage, type Candidate, type Message } from './copy.ts';
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { buildMessage, type Candidate, type Message } from "./copy.ts";
 
 // ============================================================
 // BiteLog: send-notifications
@@ -16,7 +16,7 @@ import { buildMessage, type Candidate, type Message } from './copy.ts';
 //   5. send through the Expo Push API, prune dead tokens
 // ============================================================
 
-const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
+const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
 
 // At most this many notifications per user per local day.
 const DAILY_CAP = 2;
@@ -46,9 +46,9 @@ type PushMessage = {
   to: string;
   title: string;
   body: string;
-  sound: 'default';
-  channelId: 'default';
-  priority: 'high';
+  sound: "default";
+  channelId: "bitelog_alerts_v2";
+  priority: "high";
   ttl: number;
   data: Record<string, unknown>;
 };
@@ -56,7 +56,7 @@ type PushMessage = {
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { "Content-Type": "application/json" },
   });
 }
 
@@ -76,10 +76,10 @@ function byEventKey(a: Candidate, b: Candidate) {
   return a.event_key.localeCompare(b.event_key);
 }
 
-function routeFor(kind: string): 'home' | 'friends' | 'group' {
-  if (kind === 'overtaken') return 'group';
-  if (kind === 'friend_goal' || kind === 'invite') return 'friends';
-  return 'home';
+function routeFor(kind: string): "home" | "friends" | "group" {
+  if (kind === "overtaken") return "group";
+  if (kind === "friend_goal" || kind === "invite") return "friends";
+  return "home";
 }
 
 function makePlan(userId: string, kind: string, items: Candidate[]): Plan {
@@ -93,22 +93,22 @@ function makePlan(userId: string, kind: string, items: Candidate[]): Plan {
 }
 
 Deno.serve(async (req) => {
-  if (req.method !== 'POST') {
-    return json({ error: 'Method not allowed' }, 405);
+  if (req.method !== "POST") {
+    return json({ error: "Method not allowed" }, 405);
   }
 
-  const cronSecret = Deno.env.get('CRON_SECRET');
+  const cronSecret = Deno.env.get("CRON_SECRET");
 
-  if (!cronSecret || req.headers.get('x-cron-secret') !== cronSecret) {
-    return json({ error: 'Unauthorized' }, 401);
+  if (!cronSecret || req.headers.get("x-cron-secret") !== cronSecret) {
+    return json({ error: "Unauthorized" }, 401);
   }
 
-  const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
   if (!supabaseUrl || !serviceRoleKey) {
-    console.error('Supabase environment variables are missing.');
-    return json({ error: 'Server configuration is missing' }, 500);
+    console.error("Supabase environment variables are missing.");
+    return json({ error: "Server configuration is missing" }, 500);
   }
 
   try {
@@ -122,13 +122,13 @@ Deno.serve(async (req) => {
     // 1. Candidates
     // --------------------------------------------------------
     const { data: rawCandidates, error: candidateError } = await supabase.rpc(
-      'get_notification_candidates',
+      "get_notification_candidates",
       { p_now: now.toISOString() },
     );
 
     if (candidateError) {
-      console.error('Candidate lookup failed:', candidateError.message);
-      return json({ error: 'Candidate lookup failed' }, 500);
+      console.error("Candidate lookup failed:", candidateError.message);
+      return json({ error: "Candidate lookup failed" }, 500);
     }
 
     const candidates = (rawCandidates ?? []) as Candidate[];
@@ -157,14 +157,14 @@ Deno.serve(async (req) => {
 
     for (const ids of chunk([...byUser.keys()], 100)) {
       const { data: history, error: historyError } = await supabase
-        .from('notification_log')
-        .select('user_id, event_key, local_date, counted')
-        .in('user_id', ids)
-        .gte('sent_at', since);
+        .from("notification_log")
+        .select("user_id, event_key, local_date, counted")
+        .in("user_id", ids)
+        .gte("sent_at", since);
 
       if (historyError) {
-        console.error('History lookup failed:', historyError.message);
-        return json({ error: 'History lookup failed' }, 500);
+        console.error("History lookup failed:", historyError.message);
+        return json({ error: "History lookup failed" }, 500);
       }
 
       for (const row of history ?? []) {
@@ -194,26 +194,26 @@ Deno.serve(async (req) => {
       if (items.length === 0) continue;
 
       // The streak alert is more urgent than the generic reminder.
-      if (items.some((item) => item.kind === 'streak_risk')) {
-        items = items.filter((item) => item.kind !== 'log_reminder');
+      if (items.some((item) => item.kind === "streak_risk")) {
+        items = items.filter((item) => item.kind !== "log_reminder");
       }
 
       const userPlans: Plan[] = [];
 
       // Several friends hitting their goal become ONE notification.
       const friendGoals = items
-        .filter((item) => item.kind === 'friend_goal')
+        .filter((item) => item.kind === "friend_goal")
         .sort(byEventKey);
 
       if (friendGoals.length > 0) {
-        userPlans.push(makePlan(userId, 'friend_goal', friendGoals));
+        userPlans.push(makePlan(userId, "friend_goal", friendGoals));
       }
 
       // Every other kind: at most one message per run.
       const usedKinds = new Set<string>();
 
       for (const item of items
-        .filter((entry) => entry.kind !== 'friend_goal')
+        .filter((entry) => entry.kind !== "friend_goal")
         .sort(byEventKey)) {
         if (usedKinds.has(item.kind)) continue;
         usedKinds.add(item.kind);
@@ -267,16 +267,16 @@ Deno.serve(async (req) => {
 
     for (const rows of chunk(logRows, 200)) {
       const { data: inserted, error: claimError } = await supabase
-        .from('notification_log')
+        .from("notification_log")
         .upsert(rows, {
-          onConflict: 'user_id,event_key',
+          onConflict: "user_id,event_key",
           ignoreDuplicates: true,
         })
-        .select('id, user_id, event_key');
+        .select("id, user_id, event_key");
 
       if (claimError) {
-        console.error('Claiming notifications failed:', claimError.message);
-        return json({ error: 'Could not record notifications' }, 500);
+        console.error("Claiming notifications failed:", claimError.message);
+        return json({ error: "Could not record notifications" }, 500);
       }
 
       for (const row of inserted ?? []) {
@@ -295,13 +295,13 @@ Deno.serve(async (req) => {
 
     for (const ids of chunk([...new Set(sendable.map((p) => p.userId))], 100)) {
       const { data: tokenRows, error: tokenError } = await supabase
-        .from('push_tokens')
-        .select('user_id, token')
-        .in('user_id', ids);
+        .from("push_tokens")
+        .select("user_id, token")
+        .in("user_id", ids);
 
       if (tokenError) {
-        console.error('Token lookup failed:', tokenError.message);
-        return json({ error: 'Token lookup failed' }, 500);
+        console.error("Token lookup failed:", tokenError.message);
+        return json({ error: "Token lookup failed" }, 500);
       }
 
       for (const row of tokenRows ?? []) {
@@ -323,9 +323,9 @@ Deno.serve(async (req) => {
           to: token,
           title: plan.message.title,
           body: plan.message.body,
-          sound: 'default',
-          channelId: 'default',
-          priority: 'high',
+          sound: "default",
+          channelId: "bitelog_alerts_v2",
+          priority: "high",
           ttl: 2 * 60 * 60,
           data: {
             kind: plan.kind,
@@ -337,15 +337,15 @@ Deno.serve(async (req) => {
       }
     }
 
-    const expoAccessToken = Deno.env.get('EXPO_ACCESS_TOKEN');
+    const expoAccessToken = Deno.env.get("EXPO_ACCESS_TOKEN");
     const deadTokens = new Set<string>();
     let sent = 0;
     let failed = 0;
 
     for (const batch of chunk(messages, 100)) {
       const headers: Record<string, string> = {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
+        Accept: "application/json",
+        "Content-Type": "application/json",
       };
 
       if (expoAccessToken) {
@@ -353,13 +353,13 @@ Deno.serve(async (req) => {
       }
 
       const response = await fetch(EXPO_PUSH_URL, {
-        method: 'POST',
+        method: "POST",
         headers,
         body: JSON.stringify(batch),
       });
 
       if (!response.ok) {
-        console.error('Expo push request failed:', response.status);
+        console.error("Expo push request failed:", response.status);
         failed += batch.length;
         continue;
       }
@@ -372,29 +372,29 @@ Deno.serve(async (req) => {
       }>;
 
       tickets.forEach((ticket, index) => {
-        if (ticket?.status === 'ok') {
+        if (ticket?.status === "ok") {
           sent += 1;
           return;
         }
 
         failed += 1;
 
-        if (ticket?.details?.error === 'DeviceNotRegistered') {
+        if (ticket?.details?.error === "DeviceNotRegistered") {
           deadTokens.add(batch[index].to);
         } else {
-          console.error('Expo push ticket error:', ticket?.message);
+          console.error("Expo push ticket error:", ticket?.message);
         }
       });
     }
 
     if (deadTokens.size > 0) {
       const { error: deleteError } = await supabase
-        .from('push_tokens')
+        .from("push_tokens")
         .delete()
-        .in('token', [...deadTokens]);
+        .in("token", [...deadTokens]);
 
       if (deleteError) {
-        console.error('Dead token cleanup failed:', deleteError.message);
+        console.error("Dead token cleanup failed:", deleteError.message);
       }
     }
 
@@ -405,7 +405,7 @@ Deno.serve(async (req) => {
       failed,
     });
   } catch (error) {
-    console.error('send-notifications error:', error);
-    return json({ error: 'Unexpected server error' }, 500);
+    console.error("send-notifications error:", error);
+    return json({ error: "Unexpected server error" }, 500);
   }
 });

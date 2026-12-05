@@ -16,7 +16,7 @@ Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowBanner: true,
     shouldShowList: true,
-    shouldPlaySound: false,
+    shouldPlaySound: true,
     shouldSetBadge: false,
   }),
 });
@@ -73,16 +73,17 @@ function getTimeZone() {
     return null;
   }
 }
-
 async function ensureAndroidChannel() {
   if (Platform.OS !== "android") return;
 
-  await Notifications.setNotificationChannelAsync("default", {
-    name: "BiteLog updates",
-    importance: Notifications.AndroidImportance.HIGH,
-    vibrationPattern: [0, 200, 150, 200],
-    lightColor: "#B6F36B",
-  });
+ await Notifications.setNotificationChannelAsync("bitelog_alerts_v3", {
+  name: "BiteLog alerts",
+  importance: Notifications.AndroidImportance.MAX,
+  vibrationPattern: [0, 200, 150, 200],
+  lightColor: "#B6F36B",
+  enableVibrate: true,
+  showBadge: true,
+});
 }
 
 async function registerDeviceToken() {
